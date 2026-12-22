@@ -11,97 +11,41 @@ import (
 	"unicode"
 )
 
-// checks if a command is a builtin and runs it
-func handleBuiltin(fields []string, stdoutFile *os.File) bool {
-	cmd := fields[0]
+// runs a builtin command and prints to the given outputs
+func runBuiltin(fields []string, out io.Writer, errOut io.Writer) {
+	args := fields[1:]
 
-	// routes the command name to its matching builtin handler function
-	switch cmd {
+	switch fields[0] {
 	case "exit":
-		// saves the shell command history and exits the program cleanly
+		// saves the history before the shell ends
 		saveHistoryToEnv()
 		os.Exit(0)
-
 	case "echo":
-		// runs the builtin echo command with given arguments and output file
-		handleEcho(fields[1:], stdoutFile)
-		return true
-
+		fmt.Fprintln(out, strings.Join(args, " "))
 	case "type":
-		// runs the builtin type command to locate or identify a command
-		handleType(fields[1:])
-		return true
-
+		handleType(args, out)
 	case "pwd":
-		// runs the builtin pwd command to display the working directory
-		handlePwd(stdoutFile)
-		return true
-
+		handlePwd(out, errOut)
 	case "cd":
-		// runs the builtin cd command to change directories
-		handleCd(fields[1:])
-		return true
-
+		handleCd(args, errOut)
 	case "complete":
-		// runs the complete command to manage programmable tab completions
-		handleComplete(fields[1:])
-		return true
-
+		handleComplete(args, out)
 	case "jobs":
-		// runs the jobs command to display background tasks
-		handleJobs()
-		return true
-
+		reportJobs(out, false)
 	case "history":
-		// runs the history command to show or manage old commands
-		handleHistory(fields[1:])
-		return true
-
+		handleHistory(args, out)
 	case "declare":
-		// runs the declare command to manage custom shell variables
-		handleDeclare(fields[1:])
-		return true
+		handleDeclare(args, out)
 	}
-	return false
 }
 
-// replaces variable macros like $var or ${var} with their real values
-func expandArgs(args []string) []string {
-	var expanded []string
-	for _, arg := range args {
-		// scans and updates all variable matching patterns found in the argument
-		newArg := varRegex.ReplaceAllStringFunc(arg, func(match string) string {
-			varName := ""
-			// extracts the variable name based on whether it uses braces or not
-			if strings.HasPrefix(match, "${") && strings.HasSuffix(match, "}") {
-				varName = match[2 : len(match)-1]
-			} else {
-				varName = match[1:]
-			}
-
-			// returns the value if it exists in local shell variables
-			if val, ok := shellVariables[varName]; ok {
-				return val
-			}
-
-			// falls back to looking up the variable in the system environment
-			if envVal, envExists := os.LookupEnv(varName); envExists {
-				return envVal
-			}
-
-			return ""
-		})
-
-		// only adds the argument to the list if it did not expand into an empty string
-		if newArg != "" {
-			expanded = append(expanded, newArg)
-		}
-	}
-	return expanded
+// checks if a command name is one of the builtins
+func isBuiltin(cmd string) bool {
+	return slices.Contains(builtins, cmd)
 }
 
 // processes variable creation, listing, or updates for the shell
-func handleDeclare(args []string) {
+func handleDeclare(args []string, out io.Writer) {
 	if len(args) == 0 {
 		return
 	}
@@ -111,9 +55,9 @@ func handleDeclare(args []string) {
 		varName := args[1]
 
 		if value, exists := shellVariables[varName]; exists {
-			fmt.Printf("declare -- %s=\"%s\"\n", varName, value)
+			fmt.Fprintf(out, "declare -- %s=\"%s\"\n", varName, value)
 		} else {
-			fmt.Printf("declare: %s: not found\n", varName)
+			fmt.Fprintf(out, "declare: %s: not found\n", varName)
 		}
 		return
 	}
@@ -129,7 +73,7 @@ func handleDeclare(args []string) {
 
 		// stops the assignment if the variable name has illegal characters
 		if !isValidIdentifier(varName) {
-			fmt.Printf("declare: `%s': not a valid identifier\n", fullAssignment)
+			fmt.Fprintf(out, "declare: `%s': not a valid identifier\n", fullAssignment)
 			return
 		}
 
@@ -160,51 +104,8 @@ func isValidIdentifier(name string) bool {
 	return true
 }
 
-// writes output for basic builtins directly to a given pipeline or file stream
-func executeBuiltin(fields []string, in io.Reader, out io.Writer) {
-	if len(fields) == 0 {
-		return
-	}
-	// routes basic builtins to print to the requested output destination
-	switch fields[0] {
-	case "echo":
-		fmt.Fprintln(out, strings.Join(fields[1:], " "))
-
-	case "type":
-		executeType(fields[1:], out)
-
-	case "pwd":
-		pwd, _ := os.Getwd()
-		fmt.Fprintln(out, pwd)
-	}
-}
-
-// checks if a command name is part of the registered builtin list
-func isBuiltin(cmd string) bool {
-	return slices.Contains(builtins, cmd)
-}
-
-// formats and prints arguments separated by spaces to a file or terminal
-func handleEcho(args []string, output *os.File) {
-	if output != nil {
-		fmt.Fprintln(output, strings.Join(args, " "))
-		return
-	}
-
-	executeBuiltin(
-		append([]string{"echo"}, args...),
-		nil,
-		os.Stdout,
-	)
-}
-
-// wraps the type execution logic defaulting to standard terminal output
-func handleType(args []string) {
-	executeType(args, os.Stdout)
-}
-
 // evaluates if a command is an internal builtin, an external system path, or missing
-func executeType(args []string, out io.Writer) {
+func handleType(args []string, out io.Writer) {
 	if len(args) == 0 {
 		return
 	}
@@ -225,10 +126,10 @@ func executeType(args []string, out io.Writer) {
 }
 
 // fetches the current working directory from the system and prints it
-func handlePwd(out *os.File) {
+func handlePwd(out io.Writer, errOut io.Writer) {
 	pwd, err := os.Getwd()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "pwd: error getting current directory:", err)
+		fmt.Fprintln(errOut, "pwd: error getting current directory:", err)
 		return
 	}
 
@@ -236,7 +137,7 @@ func handlePwd(out *os.File) {
 }
 
 // updates the current working directory of the shell process
-func handleCd(args []string) {
+func handleCd(args []string, errOut io.Writer) {
 	// defaults to the home directory if no target path is supplied
 	if len(args) == 0 {
 		args = append(args, "~")
@@ -245,24 +146,24 @@ func handleCd(args []string) {
 	if args[0] == "~" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "cd: %s: No such file or directory\n", args[0])
+			fmt.Fprintf(errOut, "cd: %s: No such file or directory\n", args[0])
 			return
 		}
 		err = os.Chdir(home)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "cd: %s: No such file or directory\n", args[0])
+			fmt.Fprintf(errOut, "cd: %s: No such file or directory\n", args[0])
 		}
 		return
 	}
 
 	err := os.Chdir(args[0])
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cd: %s: No such file or directory\n", args[0])
+		fmt.Fprintf(errOut, "cd: %s: No such file or directory\n", args[0])
 	}
 }
 
 // registers, removes, or shows custom tab completion scripts for commands
-func handleComplete(args []string) {
+func handleComplete(args []string, out io.Writer) {
 	// registers a script to handle autocomplete for a specific command
 	if len(args) >= 3 && args[0] == "-C" {
 		script := args[1]
@@ -281,16 +182,16 @@ func handleComplete(args []string) {
 		command := args[1]
 
 		if script, ok := completions[command]; ok {
-			fmt.Printf("complete -C '%s' %s\n", script, command)
+			fmt.Fprintf(out, "complete -C '%s' %s\n", script, command)
 		} else {
-			fmt.Printf("complete: %s: no completion specification\n", command)
+			fmt.Fprintf(out, "complete: %s: no completion specification\n", command)
 		}
 		return
 	}
 }
 
 // loads, writes, appends, or displays the list of executed commands
-func handleHistory(args []string) {
+func handleHistory(args []string, out io.Writer) {
 	if len(args) >= 2 {
 		// reads a history file and appends non-empty lines to the session history
 		if args[0] == "-r" {
@@ -365,6 +266,6 @@ func handleHistory(args []string) {
 
 	// loops through and prints the requested slice of command history entries
 	for i := start; i < len(history); i++ {
-		fmt.Printf("%5d  %s\n", i+1, history[i])
+		fmt.Fprintf(out, "%5d  %s\n", i+1, history[i])
 	}
 }

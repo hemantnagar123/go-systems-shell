@@ -5,95 +5,64 @@ import (
 	"os"
 )
 
-// extracts redirection operators and opens files for writing output or errors
-func parseRedirection(fields []string) ([]string, *os.File, *os.File, error) {
-	var stderrFile *os.File
-	var stdoutFile *os.File
-	var cleaned []string
+// the files that a command uses instead of the keyboard and the screen.
+// a file is nil if that part is not redirected
+type redirection struct {
+	stdin, stdout, stderr *os.File
+}
 
-	// loops through command arguments to find redirection symbols
-	for i := 0; i < len(fields); i++ {
-		field := fields[i]
+// closes all files of the redirection
+func (r redirection) close() {
+	closeFiles(r.stdin, r.stdout, r.stderr)
+}
 
-		// evaluates the current token against standard shell redirection operators
-		switch {
-		case isStdoutRedirect(field):
-			if i+1 >= len(fields) {
-				return nil, nil, nil, fmt.Errorf("missing output file")
-			}
-			
-			// closes any previously opened output file to prevent resource leaks
-			if stdoutFile != nil {
-				stdoutFile.Close()
-			}
-			// creates a fresh file or overwrites an existing one to catch output
-			file, err := os.Create(fields[i+1])
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			stdoutFile = file
-			i++
+// takes the redirections out of a command, opens their files and returns the
+// remaining words
+func parseRedirection(tokens []token) (args []string, files redirection, err error) {
+	for i := 0; i < len(tokens); i++ {
+		t := tokens[i]
+		if !t.symbol {
+			args = append(args, t.text)
+			continue
+		}
 
-		case isStdoutAppendRedirect(field):
-			if i+1 >= len(fields) {
-				return nil, nil, nil, fmt.Errorf("missing output file")
-			}
+		// the word after the symbol is the file name
+		if i+1 >= len(tokens) || tokens[i+1].symbol {
+			files.close()
+			return nil, redirection{}, fmt.Errorf("missing file name after '%s'", t.text)
+		}
+		i++
 
-			// opens a file in append mode or creates it if it is missing
-			file, err := os.OpenFile(fields[i+1], os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			stdoutFile = file
-			i++
+		// ">" empties the file first, ">>" adds to its end
+		target, mode := &files.stdout, os.O_CREATE|os.O_WRONLY|os.O_TRUNC
+		switch t.text {
+		case "<":
+			target, mode = &files.stdin, os.O_RDONLY
+		case "1>>":
+			mode = os.O_CREATE | os.O_WRONLY | os.O_APPEND
+		case "2>":
+			target = &files.stderr
+		case "2>>":
+			target, mode = &files.stderr, os.O_CREATE|os.O_WRONLY|os.O_APPEND
+		}
 
-		case isStderrRedirect(field):
-			if i+1 >= len(fields) {
-				return nil, nil, nil, fmt.Errorf("missing error file")
-			}
+		file, err := os.OpenFile(tokens[i].text, mode, 0644)
+		if err != nil {
+			files.close()
+			return nil, redirection{}, err
+		}
+		// if something is redirected twice, the last file is used
+		closeFiles(*target)
+		*target = file
+	}
+	return args, files, nil
+}
 
-			// creates a fresh file or overwrites an existing one to catch error messages
-			file, err := os.Create(fields[i+1])
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			stderrFile = file
-			i++
-
-		case isStderrAppendRedirect(field):
-			// opens an error log file in append mode or creates it if it is missing
-			file, err := os.OpenFile(fields[i+1], os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			stderrFile = file
-			i++
-
-		default:
-			// keeps the argument as a regular command token if no redirection matched
-			cleaned = append(cleaned, field)
+// closes the files that were opened
+func closeFiles(files ...*os.File) {
+	for _, f := range files {
+		if f != nil {
+			f.Close()
 		}
 	}
-
-	return cleaned, stdoutFile, stderrFile, nil
-}
-
-// checks if an argument matches the standard output overwrite symbol
-func isStdoutRedirect(field string) bool {
-	return field == ">" || field == "1>"
-}
-
-// checks if an argument matches the standard output append symbol
-func isStdoutAppendRedirect(field string) bool {
-	return field == ">>" || field == "1>>"
-}
-
-// checks if an argument matches the standard error overwrite symbol
-func isStderrRedirect(field string) bool {
-	return field == "2>"
-}
-
-// checks if an argument matches the standard error append symbol
-func isStderrAppendRedirect(field string) bool {
-	return field == "2>>"
 }
