@@ -2,8 +2,10 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // finds files or folders that match the partial path and can filter out non-directories
@@ -15,11 +17,8 @@ func findFileMatches(partial string, dirOnly bool) []string {
 	lastSlash := strings.LastIndex(partial, "/")
 	var leadingPath string
 	if lastSlash != -1 {
-		leadingPath = partial[:lastSlash+1] 
-		dir = partial[:lastSlash]
-		if dir == "" {
-			dir = "/" 
-		}
+		leadingPath = partial[:lastSlash+1]
+		dir = expandHome(leadingPath)
 		prefix = partial[lastSlash+1:]
 	}
 
@@ -34,16 +33,22 @@ func findFileMatches(partial string, dirOnly bool) []string {
 		name := entry.Name()
 
 		if strings.HasPrefix(name, prefix) {
-			
+			// a link to a folder counts as a folder too
+			isDir := entry.IsDir()
+			if entry.Type()&os.ModeSymlink != 0 {
+				info, err := os.Stat(filepath.Join(dir, name))
+				isDir = err == nil && info.IsDir()
+			}
+
 			// skips files if the command only accepts directories like cd
-			if dirOnly && !entry.IsDir() {
+			if dirOnly && !isDir {
 				continue
 			}
 
 			// rebuilds the full path by combining the parent directory structure with the matching item name
 			full := leadingPath + name
 
-			if entry.IsDir() {
+			if isDir {
 				matches = append(matches, full+"/")
 			} else {
 				matches = append(matches, full)
@@ -53,33 +58,6 @@ func findFileMatches(partial string, dirOnly bool) []string {
 
 	sort.Strings(matches)
 	return matches
-}
-
-// appends a trailing space for file matches or keeps the trailing slash for folders
-func completeFileMatch(match string) string {
-	if strings.HasSuffix(match, "/") {
-		return match
-	}
-	return match + " "
-}
-
-// trims the trailing slash from the end of a directory name
-func normalizeMatch(match string) string {
-	return strings.TrimSuffix(match, "/")
-}
-
-// removes trailing slashes from a list of matches to find their longest shared starting path
-func longestCommonPrefixFiles(matches []string) string {
-	if len(matches) == 0 {
-		return ""
-	}
-
-	normalized := make([]string, len(matches))
-	for i, m := range matches {
-		normalized[i] = strings.TrimSuffix(m, "/")
-	}
-
-	return longestCommonPrefix(normalized)
 }
 
 // compares a list of text strings to extract the longest common starting prefix among them
@@ -96,6 +74,11 @@ func longestCommonPrefix(matches []string) string {
 				return ""
 			}
 		}
+	}
+
+	// do not stop in the middle of a letter that has several bytes
+	for !utf8.ValidString(prefix) {
+		prefix = prefix[:len(prefix)-1]
 	}
 
 	return prefix

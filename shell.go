@@ -12,7 +12,6 @@ import (
 )
 
 var history []string
-var historyIndex int
 var sessionHistoryStart int
 var shellVariables = make(map[string]string)
 
@@ -111,7 +110,8 @@ func initHistoryFromEnv() {
 	sessionHistoryStart = len(history)
 }
 
-// puts the terminal into raw mode and prints the prompt to capture user input
+// reads one command. raw mode is only on while the user types, so that the
+// programs started by the shell find a normal terminal
 func readCommandFromPrompt() (string, error) {
 	oldState, err := term.MakeRaw(int(os.Stdin.Fd()))
 	if err != nil {
@@ -119,6 +119,15 @@ func readCommandFromPrompt() (string, error) {
 	}
 	defer term.Restore(int(os.Stdin.Fd()), oldState)
 
-	fmt.Print(getPrompt())
-	return readCommandWithAutocomplete()
+	width, _, err := term.GetSize(int(os.Stdout.Fd()))
+	if err != nil || width < 2 {
+		width = 80
+	}
+
+	e := editor{in: os.Stdin, out: os.Stdout, prompt: getPrompt(), width: width}
+	line, err := e.readLine()
+	if strings.TrimSpace(line) != "" {
+		history = append(history, line)
+	}
+	return line, err
 }

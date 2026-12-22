@@ -13,64 +13,34 @@ func findExecutableMatches(partial string) []string {
 	// holds unique matching executable paths to prevent duplicates
 	candidates := map[string]struct{}{}
 
-	// checks if the user typed a direct file path containing a slash separator
-	if strings.Contains(partial, string(filepath.Separator)) {
+	// fetches the list of system directories from the path environment variable
+	pathEnv := os.Getenv("PATH")
 
-		// extracts the directory portion of the typed path
-		dir := filepath.Dir(partial)
-		// extracts the file prefix portion of the typed path
-		base := filepath.Base(partial)
+	// loops through each individual directory found in the system path
+	for _, dir := range strings.Split(pathEnv, string(os.PathListSeparator)) {
 
-		// reads all files inside the target directory
+		// defaults to the current directory if an entry in the system path is empty
+		if dir == "" {
+			dir = "."
+		}
+
+		// reads all files inside the current system path directory
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return nil
+			continue
 		}
 
-		// loops through each file entry in the directory
+		// loops through each file entry inside this system directory
 		for _, entry := range entries {
+
 			name := entry.Name()
 
-			// checks if the filename starts with the prefix and is a valid executable program
-			if strings.HasPrefix(name, base) &&
+			// checks if the file matches what the user typed and is a valid executable program
+			if strings.HasPrefix(name, partial) &&
 				isExecutablePath(filepath.Join(dir, name)) {
 
-				// saves the full file path to the list of unique candidates
-				candidates[filepath.Join(dir, name)] = struct{}{}
-			}
-		}
-
-	} else {
-
-		// fetches the list of system directories from the path environment variable
-		pathEnv := os.Getenv("PATH")
-
-		// loops through each individual directory found in the system path
-		for _, dir := range strings.Split(pathEnv, string(os.PathListSeparator)) {
-
-			// defaults to the current directory if an entry in the system path is empty
-			if dir == "" {
-				dir = "."
-			}
-
-			// reads all files inside the current system path directory
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				continue
-			}
-
-			// loops through each file entry inside this system directory
-			for _, entry := range entries {
-
-				name := entry.Name()
-
-				// checks if the file matches what the user typed and is a valid executable program
-				if strings.HasPrefix(name, partial) &&
-					isExecutablePath(filepath.Join(dir, name)) {
-
-					// saves the short command name to the list of unique candidates
-					candidates[name] = struct{}{}
-				}
+				// saves the short command name to the list of unique candidates
+				candidates[name] = struct{}{}
 			}
 		}
 	}
