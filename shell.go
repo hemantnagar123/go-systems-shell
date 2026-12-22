@@ -6,6 +6,8 @@ import (
 	"golang.org/x/term"
 	"io"
 	"os"
+	"os/signal"
+	"path/filepath"
 	"strings"
 )
 
@@ -22,7 +24,7 @@ func getPrompt() string {
 	}
 
 	home, err := os.UserHomeDir()
-	if err == nil && strings.HasPrefix(cwd, home) {
+	if err == nil && (cwd == home || strings.HasPrefix(cwd, home+string(filepath.Separator))) {
 		cwd = "~" + strings.TrimPrefix(cwd, home)
 	}
 
@@ -34,6 +36,10 @@ func getPrompt() string {
 // starts the main interactive shell loop to read and execute commands
 func runShell() {
 	initHistoryFromEnv()
+
+	// Ctrl+C should stop the running program, not the shell. the signal is received
+	// and thrown away here. programs started by the shell still get it as usual
+	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 
 	for {
 		reportJobs(os.Stdout, true)
@@ -73,13 +79,17 @@ func saveHistoryToEnv() {
 	_ = writer.Flush()
 }
 
-// determines the storage file path using environment variables or fallback defaults
+// returns the file for the history: HISTFILE, or a file in the home folder.
+// it must not depend on the current folder, because cd changes that
 func getHistoryPath() string {
-	path := os.Getenv("HISTFILE")
-	if path == "" {
-		return "my_shell_history.txt"
+	if path := os.Getenv("HISTFILE"); path != "" {
+		return path
 	}
-	return path
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".go_shell_history")
 }
 
 // reads saved commands from the history file at shell startup
