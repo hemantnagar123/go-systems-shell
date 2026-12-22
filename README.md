@@ -1,6 +1,6 @@
 # POSIX-inspired Shell in Go
 
-A custom interactive command-line shell interpreter implemented from scratch using only the Go standard library—built completely without relying on `readline` or existing third-party shell frameworks.
+A custom interactive command-line shell interpreter written from scratch in Go, without `readline` or any shell framework. Its only direct dependency is `golang.org/x/term`, which switches the terminal to raw mode.
 
 This project explores low-level systems programming, focusing on raw terminal I/O processing, custom asynchronous job management, stream routing pipelines, and manual terminal escape sequence parsing.
 
@@ -35,7 +35,12 @@ https://github.com/user-attachments/assets/29ac1163-f10a-47a6-88b2-2d7207c2eee5
 * Standard error overwrites (`2>`) and appends (`2>>`).
 
 
-* **Interactive Terminal Features:** Custom tab-completion tracking, programmable completion scripting hooks (`complete -C`), command session history tracking, and interactive up-arrow history navigation buffers.
+* Input from a file (`<`).
+
+
+* **Interactive Terminal Features:** Tab completion for commands, files and names with spaces, programmable completion scripts (`complete -C`), and a history that is kept between sessions.
+* **Line Editing:** Left, Right, Home, End, Delete, Ctrl+A, Ctrl+E, Ctrl+U, Ctrl+L and Ctrl+C. Lines can be longer than one row, and letters such as `é` and `न` work.
+* **Words:** Single and double quotes, backslashes, `$VAR`, `${VAR}` and `~`.
 
 ---
 
@@ -65,15 +70,20 @@ Operating systems defaults to running terminals in **Canonical (Cooked) Mode**. 
 Shifting the terminal into **Raw Mode** via `term.MakeRaw` feeds keystrokes directly into `os.Stdin.Read` byte-by-byte. This bypassed automatic OS line-buffering but required handling standard terminal inputs manually:
 
 * **The Ctrl+D Trap:** Raw mode captures `Ctrl+D` as the literal ASCII control byte `4` instead of a traditional `io.EOF`. The loop explicitly intercepts this byte on an empty line to forward a manual exit signal.
-* **Manual Line Editing & Escape Sequences:** Backspace keys emit raw byte `127`, and arrow keys send multi-byte ANSI escape sequences (like `\x1b[A` for up-arrow). The shell handles these by updating an internal rune slice and redrawing the terminal line using carriage returns (`\r`) and clearing codes (`\033[K`).
+* **Manual Line Editing & Escape Sequences:** Backspace sends the byte `127`, and arrow keys send several bytes (`\x1b[A` for up). The editor in `editor.go` keeps the line and the cursor position, and draws the line again after every key.
+* **Long Lines:** The terminal wraps a long line by itself, so the editor counts rows to find the start of the line again. The tests check this with a small simulated screen.
 ---
 
 ## 🛠️ Key Architectural Solutions
 
-* **Zombie Process Reaping:** Pings active background processes at the start of every prompt loop using `p.Signal(syscall.Signal(0))`. This tracks task lifecycles and cleanly removes completed jobs from memory.
+* **Zombie Process Reaping:** Each background job has its own goroutine that calls `cmd.Wait()`. When the program ends, the system can remove it, and the job is shown as `Done` before the next prompt.
   
-* **Thread-Safe Job Registry:** Protects the shared background jobs array with a `sync.Mutex` to prevent concurrent read/write data races between asynchronous Go routines.
+* **Thread-Safe Job Registry:** Protects the shared background jobs array with a `sync.Mutex` to prevent data races between the shell and the goroutines that watch the jobs. The tests check this with the race detector.
   
+* **One-Pass Parsing:** Quotes, backslashes, variables and symbols are read in a single pass. So `"a|b"` stays one word, and `'$HOME'` is not replaced.
+
+* **No Blocked Pipes:** All commands of a pipe run at the same time, and the shell closes its own copies of each pipe. Otherwise a reader would wait forever for the end of its input.
+
 * **Path Reconstruction:** Tracks typed relative path prefixes (like `./` or `../`) during tab completion, manually re-weaving them into matching outputs to prevent input-line desynchronization.
 
 ---
@@ -82,7 +92,7 @@ Shifting the terminal into **Raw Mode** via `term.MakeRaw` feeds keystrokes dire
 
 ### Prerequisites
 
-* Go 1.21 or higher installed on your local system.
+* Go 1.26. Versions from 1.21 on download it by themselves.
 
 ### Build and Run
 
@@ -105,4 +115,13 @@ go build -o my_shell.exe .
 ```bash
 ./my_shell.exe
 
+```
+
+### Tests
+
+```bash
+go test ./...                                  # all tests
+go test -race ./...                            # with the race detector
+go test -run xxx -fuzz FuzzParseLine -fuzztime 30s .   # random command lines
+go test -run xxx -fuzz FuzzEditor -fuzztime 30s .      # random keys
 ```
